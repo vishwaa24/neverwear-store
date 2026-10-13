@@ -1,0 +1,302 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ALL money is stored as integer paise (₹1 = 100 paise). Never floats.
+
+enum OrderStatus {
+  PENDING_PAYMENT
+  PAID
+  PACKED
+  SHIPPED
+  DELIVERED
+  CANCELLED
+  RETURN_REQUESTED
+  RETURNED
+  REFUNDED
+}
+
+enum PaymentMethod {
+  ONLINE
+  COD
+}
+
+enum PaymentStatus {
+  CAPTURED
+  FAILED
+  REFUNDED
+}
+
+enum ReturnStatus {
+  REQUESTED
+  APPROVED
+  REJECTED
+  PICKED_UP
+  REFUNDED
+  EXCHANGED
+}
+
+enum AdminRole {
+  OWNER
+  STAFF
+  SUPPORT
+}
+
+model Collection {
+  id        String    @id @default(cuid())
+  slug      String    @unique
+  name      String
+  blurb     String?
+  image     String?
+  sortOrder Int       @default(0)
+  products  Product[]
+}
+
+model Product {
+  id           String         @id @default(cuid())
+  slug         String         @unique
+  name         String
+  description  String?
+  fabric       String?
+  careNotes    String?
+  fit          String?
+  badge        String? // NEW DROP, BESTSELLER, SALE ... (SALE shows the real % computed from prices)
+  type         String         @default("tee") // tee | hoodie | tote
+  vibe         String? // dark | minimal | anime | tamil | essentials
+  artKey       String         @default("mini") // illustrated placeholder shown when there is no photo
+  backLines    String[] // text lines for the illustrated back view
+  sizeChart    Json? // [{size,chest,length,sleeve}] in inches
+  limited      Boolean        @default(false)
+  launchAt     DateTime? // future date = "Notify me" instead of "Add to bag"
+  featured     Boolean        @default(false)
+  active       Boolean        @default(true)
+  hsnCode      String         @default("6109") // confirm with your CA
+  collectionId String?
+  collection   Collection?    @relation(fields: [collectionId], references: [id])
+  images       ProductImage[]
+  variants     Variant[]
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  @@index([active, featured])
+  @@index([collectionId])
+}
+
+model ProductImage {
+  id        String  @id @default(cuid())
+  productId String
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  url       String
+  alt       String
+  color     String? // if set, shown only when this colour is selected
+  position  Int     @default(0)
+
+  @@index([productId])
+}
+
+model Variant {
+  id           String      @id @default(cuid())
+  productId    String
+  product      Product     @relation(fields: [productId], references: [id], onDelete: Cascade)
+  sku          String      @unique
+  size         String
+  color        String
+  colorHex     String
+  inkHex       String      @default("#f1f1ee") // print colour used by the illustrated placeholder
+  colorPos     Int         @default(0)
+  pricePaise   Int
+  comparePaise Int? // original price, for "was" display
+  stock        Int         @default(0)
+  active       Boolean     @default(true)
+  orderItems   OrderItem[]
+
+  @@unique([productId, size, color])
+  @@index([productId])
+}
+
+model Customer {
+  id               String   @id @default(cuid())
+  phone            String   @unique // E.164, e.g. +919876543210
+  email            String?
+  name             String
+  marketingConsent Boolean  @default(false)
+  codBlocked       Boolean  @default(false) // flag repeat RTO offenders
+  orders           Order[]
+  createdAt        DateTime @default(now())
+
+  @@index([email])
+}
+
+model Order {
+  id              String            @id @default(cuid())
+  number          String            @unique // human readable, e.g. NW-7K2M9QXA
+  publicId        String            @unique @default(cuid()) // unguessable, used in customer URLs
+  status          OrderStatus       @default(PENDING_PAYMENT)
+  paymentMethod   PaymentMethod     @default(ONLINE)
+  customerId      String
+  customer        Customer          @relation(fields: [customerId], references: [id])
+  subtotalPaise   Int
+  discountPaise   Int               @default(0)
+  couponCode      String?
+  shippingPaise   Int
+  codFeePaise     Int               @default(0)
+  totalPaise      Int
+  razorpayOrderId String?           @unique
+  shippingAddress Json // snapshot at time of order
+  items           OrderItem[]
+  payments        Payment[]
+  shipment        Shipment?
+  returns         ReturnRequest[]
+  notifications   NotificationLog[]
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  @@index([status, createdAt])
+  @@index([customerId])
+}
+
+model OrderItem {
+  id             String  @id @default(cuid())
+  orderId        String
+  order          Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  variantId      String
+  variant        Variant @relation(fields: [variantId], references: [id])
+  nameSnapshot   String
+  sizeSnapshot   String
+  colorSnapshot  String
+  unitPricePaise Int
+  qty            Int
+
+  @@index([orderId])
+}
+
+model Payment {
+  id          String        @id @default(cuid())
+  orderId     String
+  order       Order         @relation(fields: [orderId], references: [id])
+  razorpayId  String        @unique
+  amountPaise Int
+  method      String?
+  status      PaymentStatus
+  createdAt   DateTime      @default(now())
+
+  @@index([orderId])
+}
+
+model Shipment {
+  id                   String   @id @default(cuid())
+  orderId              String   @unique
+  order                Order    @relation(fields: [orderId], references: [id])
+  shiprocketOrderId    String?
+  shiprocketShipmentId String?
+  awb                  String?
+  courier              String?
+  trackingUrl          String?
+  lastStatus           String?
+  updatedAt            DateTime @updatedAt
+}
+
+model ReturnRequest {
+  id        String       @id @default(cuid())
+  orderId   String
+  order     Order        @relation(fields: [orderId], references: [id])
+  reason    String
+  kind      String // RETURN or EXCHANGE
+  status    ReturnStatus @default(REQUESTED)
+  createdAt DateTime     @default(now())
+
+  @@index([orderId])
+}
+
+// Each external webhook delivery is recorded once. A repeat delivery hits the unique key and is ignored.
+model WebhookEvent {
+  id        String   @id @default(cuid())
+  source    String // razorpay | shiprocket
+  eventId   String
+  createdAt DateTime @default(now())
+
+  @@unique([source, eventId])
+}
+
+model NotificationLog {
+  id        String   @id @default(cuid())
+  orderId   String
+  order     Order    @relation(fields: [orderId], references: [id])
+  template  String // order_confirmed | order_shipped | order_delivered
+  channel   String // email | whatsapp
+  status    String // sent | failed
+  error     String?
+  createdAt DateTime @default(now())
+
+  @@unique([orderId, template, channel]) // prevents duplicate sends
+}
+
+model Subscriber {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  consentAt DateTime @default(now())
+}
+
+model Coupon {
+  id               String    @id @default(cuid())
+  code             String    @unique
+  percentOff       Int
+  minSubtotalPaise Int       @default(0)
+  firstOrderOnly   Boolean   @default(false)
+  usesLeft         Int?
+  active           Boolean   @default(true)
+  expiresAt        DateTime?
+}
+
+// Editable site content (homepage copy, announcement bar, etc.), keyed e.g. "home".
+model SiteSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}
+
+model AdminUser {
+  id           String         @id @default(cuid())
+  email        String         @unique
+  name         String
+  role         AdminRole      @default(STAFF)
+  passwordHash String
+  totpSecret   String? // AES-256-GCM encrypted; 2FA is mandatory for every admin login
+  active       Boolean        @default(true)
+  failedLogins Int            @default(0)
+  lockedUntil  DateTime?
+  sessions     AdminSession[]
+  audit        AuditLog[]
+  createdAt    DateTime       @default(now())
+}
+
+// Server-side admin sessions. Only a SHA-256 hash of the cookie token is stored.
+model AdminSession {
+  id        String    @id @default(cuid())
+  adminId   String
+  admin     AdminUser @relation(fields: [adminId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime
+  createdAt DateTime  @default(now())
+
+  @@index([adminId])
+}
+
+model AuditLog {
+  id        String    @id @default(cuid())
+  adminId   String
+  admin     AdminUser @relation(fields: [adminId], references: [id])
+  action    String // e.g. product.update
+  entity    String
+  entityId  String
+  diff      Json?
+  createdAt DateTime  @default(now())
+
+  @@index([entity, entityId])
+  @@index([adminId, createdAt])
+}

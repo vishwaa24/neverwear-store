@@ -1,0 +1,14 @@
+import type { SVGProps } from "react";
+const base = { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true } as const;
+type P = SVGProps<SVGSVGElement>;
+export const Arrow = (p: P) => <svg {...base} width={18} height={18} {...p}><path d="M5 12h14M13 6l6 6-6 6" /></svg>;
+export const BagI = (p: P) => <svg {...base} {...p}><path d="M6 8h12l1 12H5L6 8Z" /><path d="M9 9V6a3 3 0 0 1 6 0v3" /></svg>;
+export const HeartI = (p: P) => <svg {...base} {...p}><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1.1L12 21l7.8-7.5 1.1-1.1a5.5 5.5 0 0 0-.1-7.8Z" /></svg>;
+export const HeartSolid = () => <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1.1L12 21l7.8-7.5 1.1-1.1a5.5 5.5 0 0 0-.1-7.8Z" /></svg>;
+export const SearchI = (p: P) => <svg {...base} strokeWidth={1.7} {...p}><circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" /></svg>;
+export const CloseI = (p: P) => <svg {...base} width={18} height={18} strokeWidth={1.7} {...p}><path d="m6 6 12 12M18 6 6 18" /></svg>;
+export const MenuI = (p: P) => <svg {...base} {...p}><path d="M4 7h16M4 12h16M4 17h16" /></svg>;
+export const HomeI = (p: P) => <svg {...base} {...p}><path d="M4 11l8-7 8 7v9H4z" /></svg>;
+export const GridI = (p: P) => <svg {...base} {...p}><rect x="4" y="4" width="7" height="7" /><rect x="13" y="4" width="7" height="7" /><rect x="4" y="13" width="7" height="7" /><rect x="13" y="13" width="7" height="7" /></svg>;
+export const UserI = (p: P) => <svg {...base} {...p}><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></svg>;
+export const UpRight = (p: P) => <svg {...base} {...p}><path d="M7 17 17 7M8 7h9v9" /></svg>;

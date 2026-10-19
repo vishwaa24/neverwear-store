@@ -37,11 +37,22 @@ export function computeTotals(subtotalPaise: number, discountPercent = 0): Total
   return { subtotal: subtotalPaise, discount, shipping, total: after + shipping };
 }
 
-export type CouponRule = { percentOff: number; minSubtotalPaise: number };
+export type CouponRule = {
+  discountType?: string;
+  percentOff: number;
+  amountOffPaise?: number;
+  minSubtotalPaise: number;
+};
 
-/** Percent coupon on the subtotal. Rounds down to a whole paisa; never exceeds the subtotal. */
+export function couponLimitReached(limit: number | null, uses: number): boolean {
+  return limit !== null && uses >= limit;
+}
+
+/** Applies a percentage or fixed-value coupon to the subtotal, capped at the subtotal. */
 export function computeDiscount(subtotalPaise: number, coupon: CouponRule | null): number {
   if (!coupon || subtotalPaise < coupon.minSubtotalPaise) return 0;
+  if (coupon.discountType === "AMOUNT")
+    return Math.min(subtotalPaise, Math.max(0, coupon.amountOffPaise ?? 0));
   const pct = Math.min(Math.max(coupon.percentOff, 0), 100);
   return Math.min(subtotalPaise, Math.floor((subtotalPaise * pct) / 100));
 }

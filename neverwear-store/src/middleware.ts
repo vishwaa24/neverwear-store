@@ -18,7 +18,7 @@ export function middleware(req: NextRequest) {
   // Cheap first gate: no session cookie, no admin pages. Real authorization happens in requireAdmin().
   const p = req.nextUrl.pathname;
   if (p.startsWith("/admin") && p !== "/admin/login" && !req.cookies.get("nw_admin"))
-    return NextResponse.redirect(new URL("/admin/login", req.url));
+    return NextResponse.redirect(new URL("/login", req.url));
 
   const headers = new Headers(req.headers);
   headers.set("x-nonce", nonce);

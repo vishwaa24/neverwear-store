@@ -70,10 +70,11 @@ export function Shell({ children, announcement, estLine }: { children: ReactNode
             <Link href="/collections/oversized" aria-current={on("/collections/oversized") ? "page" : undefined}>Oversized</Link>
             <Link href="/collections/hoodies" aria-current={on("/collections/hoodies") ? "page" : undefined}>Hoodies</Link>
             <Link href="/collections/collections" aria-current={on("/collections/collections") ? "page" : undefined}>Collections</Link>
+            <Link href="/login">Sign in</Link>
           </nav>
           <div className="hact">
             <button type="button" className="srch" aria-label="Search" onClick={() => setLayer("search")}><SearchI width={18} height={18} /><span>Search</span></button>
-            <Link className="circ hide-sm" href="/track" aria-label="Track your order"><UserI /></Link>
+            <Link className="circ hide-sm" href="/login" aria-label="Sign in or create an account"><UserI /></Link>
             <Link className="circ hide-sm" href="/wishlist" aria-label="Wishlist"><HeartI fill={wish.length ? "currentColor" : "none"} />{wish.length > 0 && <span className="badge">{wish.length}</span>}</Link>
             <button type="button" className="circ" aria-label="Shopping bag" onClick={() => setLayer("drawer")}><BagI />{count > 0 && <span className="badge">{count}</span>}</button>
           </div>
@@ -86,7 +87,7 @@ export function Shell({ children, announcement, estLine }: { children: ReactNode
         <div className="ftop">
           <div className="fbrand"><Link className="logo" href="/">NEVER WEAR</Link><p>INDIAN STREETWEAR FOR<br />THE UNFILTERED GENERATION.</p></div>
           <div className="flinks">
-            <div><strong>NEED HELP</strong><Link href="/policies/contact">Contact Us</Link><Link href="/track">Track Order</Link><Link href="/policies/returns">Returns &amp; Refunds</Link><Link href="/policies/shipping">Shipping</Link><Link href="/policies/privacy">Privacy Policy</Link><Link href="/policies/terms">Terms of Service</Link></div>
+            <div><strong>NEED HELP</strong><Link href="/policies/contact">Contact Us</Link><Link href="/login">Sign in</Link><Link href="/track">Track Order</Link><Link href="/policies/returns">Returns &amp; Refunds</Link><Link href="/policies/shipping">Shipping</Link><Link href="/policies/privacy">Privacy Policy</Link><Link href="/policies/terms">Terms of Service</Link></div>
             <div><strong>SHOP</strong><Link href="/collections/oversized">Oversized</Link><Link href="/collections/graphic">Graphic tees</Link><Link href="/collections/hoodies">Hoodies</Link><Link href="/collections/accessories">Accessories</Link><Link href="/collections/collections">All collection</Link></div>
           </div>
         </div>
@@ -109,6 +110,7 @@ export function Shell({ children, announcement, estLine }: { children: ReactNode
           <div className="dhead"><Link className="logo" href="/">NEVER WEAR</Link><button type="button" className="close" aria-label="Close menu" onClick={() => setLayer(null)}><CloseI /></button></div>
           <nav aria-label="Menu">
             <Link href="/collections/oversized"><span>01</span>Oversized<i /></Link><Link href="/collections/hoodies"><span>02</span>Hoodies<i /></Link><Link href="/collections/collections"><span>03</span>Collections<i /></Link>
+            <Link href="/login"><span>04</span>Sign in / Account<i /></Link>
           </nav>
           <p className="mnote">NEVER WEAR<br />{estLine}</p>
         </div>

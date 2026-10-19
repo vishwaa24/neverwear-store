@@ -132,12 +132,35 @@ model Customer {
   @@index([email])
 }
 
+model ShopperAccount {
+  id           String           @id @default(cuid())
+  email        String           @unique
+  name         String
+  passwordHash String
+  sessions     ShopperSession[]
+  orders       Order[]
+  createdAt    DateTime         @default(now())
+}
+
+model ShopperSession {
+  id        String         @id @default(cuid())
+  accountId String
+  account   ShopperAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  tokenHash String         @unique
+  expiresAt DateTime
+  createdAt DateTime       @default(now())
+
+  @@index([accountId])
+}
+
 model Order {
   id              String            @id @default(cuid())
   number          String            @unique // human readable, e.g. NW-7K2M9QXA
   publicId        String            @unique @default(cuid()) // unguessable, used in customer URLs
   status          OrderStatus       @default(PENDING_PAYMENT)
   paymentMethod   PaymentMethod     @default(ONLINE)
+  shopperAccountId String?
+  shopperAccount   ShopperAccount?  @relation(fields: [shopperAccountId], references: [id], onDelete: SetNull)
   customerId      String
   customer        Customer          @relation(fields: [customerId], references: [id])
   subtotalPaise   Int
@@ -158,6 +181,7 @@ model Order {
 
   @@index([status, createdAt])
   @@index([customerId])
+  @@index([shopperAccountId])
 }
 
 model OrderItem {
@@ -245,9 +269,12 @@ model Subscriber {
 model Coupon {
   id               String    @id @default(cuid())
   code             String    @unique
-  percentOff       Int
+  discountType     String    @default("PERCENT") // PERCENT | AMOUNT
+  percentOff       Int       @default(0)
+  amountOffPaise   Int       @default(0)
   minSubtotalPaise Int       @default(0)
   firstOrderOnly   Boolean   @default(false)
+  perCustomerLimit Int?
   usesLeft         Int?
   active           Boolean   @default(true)
   expiresAt        DateTime?
@@ -261,18 +288,30 @@ model SiteSetting {
 }
 
 model AdminUser {
-  id           String         @id @default(cuid())
-  email        String         @unique
+  id           String                @id @default(cuid())
+  email        String                @unique
   name         String
-  role         AdminRole      @default(STAFF)
+  role         AdminRole             @default(STAFF)
   passwordHash String
   totpSecret   String? // AES-256-GCM encrypted; 2FA is mandatory for every admin login
-  active       Boolean        @default(true)
-  failedLogins Int            @default(0)
+  active       Boolean               @default(true)
+  failedLogins Int                   @default(0)
   lockedUntil  DateTime?
   sessions     AdminSession[]
+  challenges   AdminLoginChallenge[]
   audit        AuditLog[]
-  createdAt    DateTime       @default(now())
+  createdAt    DateTime              @default(now())
+}
+
+model AdminLoginChallenge {
+  id        String    @id @default(cuid())
+  adminId   String
+  admin     AdminUser @relation(fields: [adminId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime
+  createdAt DateTime  @default(now())
+
+  @@index([adminId])
 }
 
 // Server-side admin sessions. Only a SHA-256 hash of the cookie token is stored.

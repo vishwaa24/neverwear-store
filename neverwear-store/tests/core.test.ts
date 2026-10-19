@@ -1,10 +1,26 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
-import { formatINR, discountPercent, shippingFor, amountToFreeShipping } from "../src/lib/money.ts";
+import { formatINR, discountPercent, shippingFor, amountToFreeShipping, couponLimitReached } from "../src/lib/money.ts";
 import { canTransition, assertTransition } from "../src/lib/order-state.ts";
 import { verifyCheckoutSignature, verifyWebhookSignature } from "../src/lib/signature.ts";
 import { normalizeIndianPhone, isValidPincode } from "../src/lib/validators.ts";
+import { developmentOrdersEnabled } from "../src/lib/checkout-mode.ts";
+import { safeReturnPath } from "../src/lib/return-path.ts";
+
+test("unpaid test orders are only available outside production", () => {
+  assert.equal(developmentOrdersEnabled("development"), true);
+  assert.equal(developmentOrdersEnabled("test"), true);
+  assert.equal(developmentOrdersEnabled("production"), false);
+});
+
+test("login return paths cannot redirect off-site", () => {
+  assert.equal(safeReturnPath("/checkout"), "/checkout");
+  assert.equal(safeReturnPath("/"), "/");
+  assert.equal(safeReturnPath("https://example.com"), "/");
+  assert.equal(safeReturnPath("//example.com"), "/");
+  assert.equal(safeReturnPath("/\\example.com"), "/");
+});
 
 test("formatINR", () => {
   assert.equal(formatINR(149900).replace(/\s/g, ""), "₹1,499");
@@ -87,10 +103,20 @@ test("AES-GCM round trip and tamper detection; scrypt passwords", async () => {
 test("coupon math", () => {
   const nw10 = { percentOff: 10, minSubtotalPaise: 0 };
   assert.equal(computeDiscount(149900, nw10), 14990);
+  assert.equal(computeDiscount(149900, { discountType: "AMOUNT", percentOff: 0, amountOffPaise: 50000, minSubtotalPaise: 0 }), 50000);
+  assert.equal(computeDiscount(25000, { discountType: "AMOUNT", percentOff: 0, amountOffPaise: 50000, minSubtotalPaise: 0 }), 25000);
+  assert.equal(computeDiscount(50000, { discountType: "AMOUNT", percentOff: 0, amountOffPaise: 50000, minSubtotalPaise: 60000 }), 0);
   assert.equal(computeDiscount(0, nw10), 0);
   assert.equal(computeDiscount(149900, null), 0);
   assert.equal(computeDiscount(50000, { percentOff: 10, minSubtotalPaise: 100000 }), 0);
   assert.equal(computeDiscount(1000, { percentOff: 500, minSubtotalPaise: 0 }), 1000); // capped
+});
+
+test("per-customer coupon limit", () => {
+  assert.equal(couponLimitReached(null, 100), false);
+  assert.equal(couponLimitReached(2, 1), false);
+  assert.equal(couponLimitReached(2, 2), true);
+  assert.equal(couponLimitReached(1, 3), true);
 });
 
 test("badges are computed, never typed", () => {

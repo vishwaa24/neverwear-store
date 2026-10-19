@@ -1,14 +1,16 @@
 "use server";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
+import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { audit, login, logout, requireAdmin } from "@/lib/admin-auth";
+import { audit, logout, requireAdmin } from "@/lib/admin-auth";
 import { homeSchema } from "@/lib/settings";
 import { isAllowedImage, isHttpsUrl } from "@/lib/img";
 import { assertTransition, type OrderStatus } from "@/lib/order-state";
 import { enqueueNotification, enqueueShipment } from "@/lib/queue";
 import { razorpay } from "@/lib/razorpay";
+import { removeProductImageFile } from "@/lib/local-product-images";
 
 function fail(path: string, msg: string): never { redirect(`${path}?e=${encodeURIComponent(msg)}`); }
 function ok(path: string): never { redirect(`${path}?ok=1`); }
@@ -17,12 +19,7 @@ const lines = (s: string) => s.split("\n").map((x) => x.trim()).filter(Boolean);
 const rupeesToPaise = (s: string) => Math.round(parseFloat(s) * 100);
 const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/, "Colours must look like #161616");
 
-export async function loginAction(f: FormData) {
-  const r = await login(S(f, "email"), String(f.get("password") ?? ""), S(f, "code"));
-  if (!r.ok) fail("/admin/login", r.error);
-  redirect("/admin");
-}
-export async function logoutAction() { await logout(); redirect("/admin/login"); }
+export async function logoutAction() { await logout(); redirect("/login"); }
 
 /* ---------- products ---------- */
 const productSchema = z.object({
@@ -65,6 +62,35 @@ export async function updateProduct(f: FormData) {
   await audit(a.id, "product.update", "Product", id, data);
   revalidatePath("/", "layout"); ok(path);
 }
+export async function deleteProduct(f: FormData) {
+  const a = await requireAdmin("products");
+  const id = S(f, "id");
+  const product = await db.product.findUnique({
+    where: { id },
+    include: {
+      images: { select: { url: true } },
+      variants: { select: { id: true, _count: { select: { orderItems: true } } } },
+    },
+  });
+  if (!product) fail("/admin/products", "Product not found");
+
+  const hasOrderHistory = product.variants.some((variant) => variant._count.orderItems > 0);
+  if (hasOrderHistory) {
+    await db.$transaction([
+      db.product.update({ where: { id }, data: { active: false, featured: false } }),
+      db.variant.updateMany({ where: { productId: id }, data: { active: false } }),
+    ]);
+    await audit(a.id, "product.archive", "Product", id, { name: product.name, reason: "Existing order history" });
+    revalidatePath("/", "layout");
+    redirect("/admin/products?archived=1");
+  }
+
+  await db.product.delete({ where: { id } });
+  for (const image of product.images) await removeProductImageFile(image.url);
+  await audit(a.id, "product.delete", "Product", id, { name: product.name });
+  revalidatePath("/", "layout");
+  redirect("/admin/products?deleted=1");
+}
 export async function updateVariant(f: FormData) {
   const a = await requireAdmin("products"); const id = S(f, "id"); const pid = S(f, "productId"); const path = `/admin/products/${pid}`;
   const price = rupeesToPaise(S(f, "price")), cmp = S(f, "compare") ? rupeesToPaise(S(f, "compare")) : null; const stock = parseInt(S(f, "stock"), 10);
@@ -73,6 +99,64 @@ export async function updateVariant(f: FormData) {
   await db.variant.update({ where: { id }, data: { pricePaise: price, comparePaise: cmp, stock, active: f.has("active") } });
   await audit(a.id, "variant.update", "Variant", id, { price, cmp, stock, active: f.has("active") });
   revalidatePath("/", "layout"); ok(path);
+}
+export async function removeVariant(f: FormData) {
+  const a = await requireAdmin("products");
+  const id = S(f, "id");
+  const pid = S(f, "productId");
+  const path = `/admin/products/${pid}`;
+  const variant = await db.variant.findFirst({
+    where: { id, productId: pid },
+    include: { _count: { select: { orderItems: true } } },
+  });
+  if (!variant) fail(path, "Variant not found");
+
+  if (variant._count.orderItems > 0) {
+    await db.variant.update({ where: { id }, data: { active: false } });
+  } else {
+    await db.variant.delete({ where: { id } });
+  }
+  await audit(a.id, "variant.remove", "Variant", id, {
+    productId: pid,
+    color: variant.color,
+    size: variant.size,
+    retainedForOrderHistory: variant._count.orderItems > 0,
+  });
+  revalidatePath("/", "layout");
+  redirect(`${path}?ok=${variant._count.orderItems > 0 ? "retained" : "removed"}`);
+}
+export async function removeColor(f: FormData) {
+  const a = await requireAdmin("products");
+  const pid = S(f, "productId");
+  const color = S(f, "color");
+  const path = `/admin/products/${pid}`;
+  if (!color || color.length > 30) fail(path, "Choose a valid colour");
+
+  const variants = await db.variant.findMany({
+    where: { productId: pid, color },
+    include: { _count: { select: { orderItems: true } } },
+  });
+  if (!variants.length) fail(path, "Colour not found");
+  const images = await db.productImage.findMany({ where: { productId: pid, color }, select: { url: true } });
+
+  await db.$transaction(async (tx) => {
+    for (const variant of variants) {
+      if (variant._count.orderItems > 0) {
+        await tx.variant.update({ where: { id: variant.id }, data: { active: false } });
+      } else {
+        await tx.variant.delete({ where: { id: variant.id } });
+      }
+    }
+    await tx.productImage.deleteMany({ where: { productId: pid, color } });
+  });
+  for (const image of images) await removeProductImageFile(image.url);
+  await audit(a.id, "variant.color.remove", "Product", pid, {
+    color,
+    sizes: variants.map((variant) => variant.size),
+    retainedForOrderHistory: variants.filter((variant) => variant._count.orderItems > 0).length,
+  });
+  revalidatePath("/", "layout");
+  redirect(`${path}?ok=${variants.some((variant) => variant._count.orderItems > 0) ? "retained" : "removed"}`);
 }
 export async function addVariants(f: FormData) {
   const a = await requireAdmin("products"); const pid = S(f, "productId"); const path = `/admin/products/${pid}`;
@@ -86,9 +170,16 @@ export async function addVariants(f: FormData) {
   if (cmp !== null && cmp <= price) fail(path, "Original price must be higher than the selling price");
   const sizes = f.getAll("sizes").map(String).filter((s) => ["XS", "S", "M", "L", "XL", "XXL", "One size"].includes(s)); if (!sizes.length) fail(path, "Pick at least one size");
   const pos = (await db.variant.count({ where: { productId: pid, color: { not: d.color } } }));
-  const res = await db.variant.createMany({ skipDuplicates: true, data: sizes.map((size) => ({ productId: pid, size, color: d.color, colorHex: d.colorHex, inkHex: d.inkHex, colorPos: pos, pricePaise: price, comparePaise: cmp, stock: d.stock,
-    sku: `${prod!.slug}-${d.color}-${size}`.toUpperCase().replace(/[^A-Z0-9]+/g, "-") })) });
-  await audit(a.id, "variant.create", "Product", pid, { color: d.color, sizes, created: res.count });
+  const res = await db.$transaction(async (tx) => {
+    const inactive = await tx.variant.findMany({ where: { productId: pid, color: d.color, size: { in: sizes }, active: false } });
+    for (const variant of inactive) {
+      await tx.variant.update({ where: { id: variant.id }, data: { colorHex: d.colorHex, inkHex: d.inkHex, colorPos: pos, pricePaise: price, comparePaise: cmp, stock: d.stock, active: true } });
+    }
+    const created = await tx.variant.createMany({ skipDuplicates: true, data: sizes.map((size) => ({ productId: pid, size, color: d.color, colorHex: d.colorHex, inkHex: d.inkHex, colorPos: pos, pricePaise: price, comparePaise: cmp, stock: d.stock,
+      sku: `${prod.slug}-${d.color}-${size}`.toUpperCase().replace(/[^A-Z0-9]+/g, "-") })) });
+    return { created: created.count, restored: inactive.length };
+  });
+  await audit(a.id, "variant.create", "Product", pid, { color: d.color, sizes, created: res.created, restored: res.restored });
   revalidatePath("/", "layout"); ok(path);
 }
 export async function addImage(f: FormData) {
@@ -100,7 +191,109 @@ export async function addImage(f: FormData) {
 }
 export async function deleteImage(f: FormData) {
   const a = await requireAdmin("products"); const id = S(f, "id"); const pid = S(f, "productId");
-  await db.productImage.delete({ where: { id } }); await audit(a.id, "image.delete", "Product", pid, { id }); revalidatePath("/", "layout"); ok(`/admin/products/${pid}`);
+  const image = await db.productImage.findFirst({ where: { id, productId: pid } });
+  if (!image) fail(`/admin/products/${pid}`, "Image not found");
+  await db.$transaction([
+    db.productImage.delete({ where: { id } }),
+    db.auditLog.create({ data: { adminId: a.id, action: "image.delete", entity: "Product", entityId: pid, diff: { id } } }),
+  ]);
+  await removeProductImageFile(image.url);
+  revalidatePath("/", "layout");
+  ok(`/admin/products/${pid}`);
+}
+
+/* ---------- discount codes ---------- */
+const couponSchema = z.object({
+  code: z.string().trim().toUpperCase().regex(/^[A-Z0-9_-]{3,30}$/, "Use 3–30 letters, numbers, hyphens, or underscores"),
+  discountType: z.enum(["PERCENT", "AMOUNT"]),
+  value: z.number().finite().positive(),
+  minSubtotalRupees: z.number().finite().min(0).max(10_000_000),
+  usesLeft: z.number().int().min(1).max(1_000_000).nullable(),
+  perCustomerLimit: z.number().int().min(1).max(1_000_000).nullable(),
+  firstOrderOnly: z.boolean(),
+  active: z.boolean(),
+  expiresAt: z.date().nullable(),
+});
+
+function parseCoupon(f: FormData) {
+  const type = S(f, "discountType");
+  const value = Number(S(f, "value"));
+  const usesValue = S(f, "usesLeft");
+  const perCustomerValue = S(f, "perCustomerLimit");
+  const expiryValue = S(f, "expiresAt");
+  const parsed = couponSchema.safeParse({
+    code: S(f, "code"),
+    discountType: type,
+    value,
+    minSubtotalRupees: Number(S(f, "minSubtotalRupees") || 0),
+    usesLeft: usesValue ? Number(usesValue) : null,
+    perCustomerLimit: perCustomerValue ? Number(perCustomerValue) : null,
+    firstOrderOnly: f.has("firstOrderOnly"),
+    active: f.has("active"),
+    expiresAt: expiryValue ? new Date(expiryValue) : null,
+  });
+  if (!parsed.success) return { error: parsed.error.issues[0].message };
+  if (parsed.data.discountType === "PERCENT" && (!Number.isInteger(parsed.data.value) || parsed.data.value > 100))
+    return { error: "Percentage discounts must be a whole number from 1% to 100%" };
+  if (parsed.data.discountType === "AMOUNT" && parsed.data.value > 1_000_000)
+    return { error: "Fixed discounts must be ₹10,00,000 or less" };
+  if (parsed.data.discountType === "AMOUNT" && Math.round(parsed.data.value * 100) < 1)
+    return { error: "Fixed discounts must be at least ₹0.01" };
+  if (parsed.data.expiresAt && !Number.isFinite(parsed.data.expiresAt.getTime()))
+    return { error: "Enter a valid expiry date" };
+
+  const { value: discountValue, minSubtotalRupees, ...data } = parsed.data;
+  return {
+    data: {
+      ...data,
+      percentOff: data.discountType === "PERCENT" ? discountValue : 0,
+      amountOffPaise: data.discountType === "AMOUNT" ? Math.round(discountValue * 100) : 0,
+      minSubtotalPaise: Math.round(minSubtotalRupees * 100),
+    },
+  };
+}
+
+export async function saveCoupon(f: FormData) {
+  const admin = await requireAdmin("coupons");
+  const id = S(f, "id");
+  const path = "/admin/coupons";
+  const parsed = parseCoupon(f);
+  if (!parsed.data) fail(path, parsed.error ?? "Check the discount code details");
+
+  try {
+    const coupon = id
+      ? await db.coupon.update({ where: { id }, data: parsed.data })
+      : await db.coupon.create({ data: parsed.data });
+    await audit(admin.id, id ? "coupon.update" : "coupon.create", "Coupon", coupon.id, {
+      code: coupon.code,
+      discountType: coupon.discountType,
+      percentOff: coupon.percentOff,
+      amountOffPaise: coupon.amountOffPaise,
+      perCustomerLimit: coupon.perCustomerLimit,
+      active: coupon.active,
+    });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002")
+      fail(path, "That discount code already exists");
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025")
+      fail(path, "Discount code not found");
+    throw error;
+  }
+  revalidatePath("/", "layout");
+  revalidatePath(path);
+  ok(path);
+}
+
+export async function deleteCoupon(f: FormData) {
+  const admin = await requireAdmin("coupons");
+  const id = S(f, "id");
+  const coupon = await db.coupon.findUnique({ where: { id } });
+  if (!coupon) fail("/admin/coupons", "Discount code not found");
+  await db.coupon.delete({ where: { id } });
+  await audit(admin.id, "coupon.delete", "Coupon", id, { code: coupon.code });
+  revalidatePath("/", "layout");
+  revalidatePath("/admin/coupons");
+  ok("/admin/coupons");
 }
 
 /* ---------- homepage ---------- */

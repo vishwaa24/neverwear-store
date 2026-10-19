@@ -1,0 +1,18 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "Run Neverwear storefront",
+			"type": "shell",
+			"command": "npm",
+			"args": [
+				"--prefix",
+				"neverwear-store",
+				"run",
+				"dev"
+			],
+			"isBackground": true,
+			"problemMatcher": []
+		}
+	]
+}
